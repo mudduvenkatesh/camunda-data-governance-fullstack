@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+                  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+                  id="Definitions_DataGovernance"
+                  targetNamespace="http://apollo.com/datagovernance"
+                  exporter="Camunda Modeler"
+                  exporterVersion="5.x">
+
+  <bpmn:process id="data-error-review" name="Data Error Review Workflow" isExecutable="true">
+
+    <!-- ═══════════════════════════ START ═══════════════════════════ -->
+    <bpmn:startEvent id="StartEvent_DataErrorRaised" name="Data Error&#10;Raised">
+      <bpmn:extensionElements>
+        <zeebe:properties>
+          <zeebe:property name="camundaModelerTemplateIcon" value="data"/>
+        </zeebe:properties>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_to_CustodianReview</bpmn:outgoing>
+    </bpmn:startEvent>
+
+    <!-- ═══════════════════════════ TASK 1: Data Custodian Review ═══════════════ -->
+    <bpmn:userTask id="Task_CustodianReview" name="Task 1: Data Custodian&#10;Error Review">
+      <bpmn:documentation>
+        The Data Custodian reviews all errors on the Customer object.
+        Each error must be classified as TECHNICAL or FUNCTIONAL.
+        Functional errors are escalated to the Data Steward.
+        Technical errors can be self-resolved or flagged for external vendor input.
+      </bpmn:documentation>
+      <bpmn:extensionElements>
+        <zeebe:assignmentDefinition assignee="=custodianAssignee" candidateGroups="data-custodians"/>
+        <zeebe:formDefinition formKey="camunda-forms:bpmn:CustodianReviewForm"/>
+        <zeebe:taskHeaders>
+          <zeebe:header key="taskType" value="CUSTODIAN_REVIEW"/>
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_to_CustodianReview</bpmn:incoming>
+      <bpmn:outgoing>Flow_to_ClassificationGateway</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <!-- ═══════════════════════════ GATEWAY: Error Classification ══════════════ -->
+    <bpmn:exclusiveGateway id="Gateway_ErrorClassification" name="Any Functional&#10;Errors?">
+      <bpmn:incoming>Flow_to_ClassificationGateway</bpmn:incoming>
+      <bpmn:outgoing>Flow_HasFunctionalErrors</bpmn:outgoing>
+      <bpmn:outgoing>Flow_TechnicalOnly</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ═══════════════════════════ GATEWAY: External Vendor Needed? ══════════ -->
+    <bpmn:exclusiveGateway id="Gateway_ExternalVendor" name="External Vendor&#10;Input Required?">
+      <bpmn:incoming>Flow_TechnicalOnly</bpmn:incoming>
+      <bpmn:incoming>Flow_AfterStewardToVendorCheck</bpmn:incoming>
+      <bpmn:outgoing>Flow_NeedsVendor</bpmn:outgoing>
+      <bpmn:outgoing>Flow_NoVendorNeeded</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ═══════════════════════════ TASK 1b: External Vendor Resolution ════════ -->
+    <bpmn:userTask id="Task_VendorResolution" name="Task 1b: External Vendor&#10;Error Resolution">
+      <bpmn:documentation>
+        Spawned when errors require external data provider input.
+        The vendor reviews the flagged errors and provides corrected data
+        or a resolution plan. SLA: 5 business days.
+      </bpmn:documentation>
+      <bpmn:extensionElements>
+        <zeebe:assignmentDefinition candidateGroups="external-vendors"/>
+        <zeebe:formDefinition formKey="camunda-forms:bpmn:VendorResolutionForm"/>
+        <zeebe:taskHeaders>
+          <zeebe:header key="taskType" value="VENDOR_RESOLUTION"/>
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_NeedsVendor</bpmn:incoming>
+      <bpmn:outgoing>Flow_AfterVendor</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <!-- ═══════════════════════════ TASK 2: Data Steward Review ════════════════ -->
+    <bpmn:userTask id="Task_StewardReview" name="Task 2: Data Steward&#10;Functional Error Review">
+      <bpmn:documentation>
+        The Data Steward receives all functional errors identified by the Custodian.
+        They validate business rules, provide recommended corrections, and
+        approve the resolution before forwarding to the Data Owner.
+      </bpmn:documentation>
+      <bpmn:extensionElements>
+        <zeebe:assignmentDefinition assignee="=stewardAssignee" candidateGroups="data-stewards"/>
+        <zeebe:formDefinition formKey="camunda-forms:bpmn:StewardReviewForm"/>
+        <zeebe:taskHeaders>
+          <zeebe:header key="taskType" value="STEWARD_REVIEW"/>
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_HasFunctionalErrors</bpmn:incoming>
+      <bpmn:outgoing>Flow_AfterStewardToVendorCheck</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <!-- After steward, also check for vendor need -->
+    <!-- (reuses Gateway_ExternalVendor via Flow_AfterStewardToVendorCheck) -->
+
+    <!-- ═══════════════════════════ JOIN: After Vendor / No Vendor ══════════════ -->
+    <bpmn:parallelGateway id="Gateway_JoinBeforeOwner" name="All Errors&#10;Resolved">
+      <bpmn:incoming>Flow_NoVendorNeeded</bpmn:incoming>
+      <bpmn:incoming>Flow_AfterVendor</bpmn:incoming>
+      <bpmn:outgoing>Flow_to_OwnerAcceptance</bpmn:outgoing>
+    </bpmn:parallelGateway>
+
+    <!-- ═══════════════════════════ SERVICE: Compile Resolution Summary ═════════ -->
+    <bpmn:serviceTask id="Task_CompileResolutionSummary" name="Compile Error&#10;Resolution Summary">
+      <bpmn:documentation>
+        Automated task: aggregates all resolved errors (technical + functional + vendor-resolved)
+        into a consolidated summary for the Data Owner.
+      </bpmn:documentation>
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="compile-resolution-summary" retries="3"/>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_to_OwnerAcceptance</bpmn:incoming>
+      <bpmn:outgoing>Flow_to_OwnerTask</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ═══════════════════════════ TASK 3: Data Owner Acceptance ══════════════ -->
+    <bpmn:userTask id="Task_OwnerAcceptance" name="Task 3: Data Owner&#10;Final Acceptance">
+      <bpmn:documentation>
+        The Data Owner reviews the full resolution report covering all corrected errors
+        (technical, functional, and vendor-resolved). They either accept for prod deployment
+        or reject and send back to the Custodian with comments.
+      </bpmn:documentation>
+      <bpmn:extensionElements>
+        <zeebe:assignmentDefinition assignee="=ownerAssignee" candidateGroups="data-owners"/>
+        <zeebe:formDefinition formKey="camunda-forms:bpmn:OwnerAcceptanceForm"/>
+        <zeebe:taskHeaders>
+          <zeebe:header key="taskType" value="OWNER_ACCEPTANCE"/>
+        </zeebe:taskHeaders>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_to_OwnerTask</bpmn:incoming>
+      <bpmn:outgoing>Flow_to_AcceptanceDecision</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <!-- ═══════════════════════════ GATEWAY: Accepted? ══════════════════════════ -->
+    <bpmn:exclusiveGateway id="Gateway_OwnerDecision" name="Accepted for&#10;Production?">
+      <bpmn:incoming>Flow_to_AcceptanceDecision</bpmn:incoming>
+      <bpmn:outgoing>Flow_Accepted</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Rejected</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ═══════════════════════════ SERVICE: Deploy to Prod ═════════════════════ -->
+    <bpmn:serviceTask id="Task_DeployToProduction" name="Deploy Corrections&#10;to Production">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="deploy-corrections-to-prod" retries="3"/>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Accepted</bpmn:incoming>
+      <bpmn:outgoing>Flow_to_End</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ═══════════════════════════ SERVICE: Notify Rejection ═══════════════════ -->
+    <bpmn:serviceTask id="Task_NotifyRejection" name="Notify Custodian&#10;of Rejection">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="notify-rejection" retries="2"/>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Rejected</bpmn:incoming>
+      <bpmn:outgoing>Flow_BackToCustodian</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <!-- ═══════════════════════════ END ════════════════════════════════════════ -->
+    <bpmn:endEvent id="EndEvent_Deployed" name="Corrections&#10;Deployed to Prod">
+      <bpmn:incoming>Flow_to_End</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- ═══════════════════════════ SEQUENCE FLOWS ══════════════════════════════ -->
+    <bpmn:sequenceFlow id="Flow_to_CustodianReview"        sourceRef="StartEvent_DataErrorRaised"    targetRef="Task_CustodianReview"/>
+    <bpmn:sequenceFlow id="Flow_to_ClassificationGateway"  sourceRef="Task_CustodianReview"          targetRef="Gateway_ErrorClassification"/>
+
+    <bpmn:sequenceFlow id="Flow_HasFunctionalErrors" name="Yes — has functional errors"
+                       sourceRef="Gateway_ErrorClassification" targetRef="Task_StewardReview">
+      <bpmn:conditionExpression>=hasFunctionalErrors = true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_TechnicalOnly" name="No — technical errors only"
+                       sourceRef="Gateway_ErrorClassification" targetRef="Gateway_ExternalVendor">
+      <bpmn:conditionExpression>=hasFunctionalErrors = false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_AfterStewardToVendorCheck"
+                       sourceRef="Task_StewardReview" targetRef="Gateway_ExternalVendor"/>
+
+    <bpmn:sequenceFlow id="Flow_NeedsVendor" name="Yes — vendor required"
+                       sourceRef="Gateway_ExternalVendor" targetRef="Task_VendorResolution">
+      <bpmn:conditionExpression>=requiresExternalVendor = true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_NoVendorNeeded" name="No vendor required"
+                       sourceRef="Gateway_ExternalVendor" targetRef="Gateway_JoinBeforeOwner">
+      <bpmn:conditionExpression>=requiresExternalVendor = false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_AfterVendor"            sourceRef="Task_VendorResolution"         targetRef="Gateway_JoinBeforeOwner"/>
+    <bpmn:sequenceFlow id="Flow_to_OwnerAcceptance"     sourceRef="Gateway_JoinBeforeOwner"        targetRef="Task_CompileResolutionSummary"/>
+    <bpmn:sequenceFlow id="Flow_to_OwnerTask"           sourceRef="Task_CompileResolutionSummary"  targetRef="Task_OwnerAcceptance"/>
+    <bpmn:sequenceFlow id="Flow_to_AcceptanceDecision"  sourceRef="Task_OwnerAcceptance"           targetRef="Gateway_OwnerDecision"/>
+
+    <bpmn:sequenceFlow id="Flow_Accepted" name="Accepted"
+                       sourceRef="Gateway_OwnerDecision" targetRef="Task_DeployToProduction">
+      <bpmn:conditionExpression>=ownerDecision = "ACCEPTED"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_Rejected" name="Rejected — rework"
+                       sourceRef="Gateway_OwnerDecision" targetRef="Task_NotifyRejection">
+      <bpmn:conditionExpression>=ownerDecision = "REJECTED"</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+
+    <bpmn:sequenceFlow id="Flow_to_End"          sourceRef="Task_DeployToProduction" targetRef="EndEvent_Deployed"/>
+    <bpmn:sequenceFlow id="Flow_BackToCustodian" sourceRef="Task_NotifyRejection"    targetRef="Task_CustodianReview"/>
+
+  </bpmn:process>
+</bpmn:definitions>

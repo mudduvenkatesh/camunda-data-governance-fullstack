@@ -1,0 +1,67 @@
+spring:
+  application:
+    name: data-governance-workflow
+  datasource:
+    url: jdbc:h2:mem:datagovernance;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+# ─── Camunda 8 / Zeebe ────────────────────────────────────────────────────────
+camunda:
+  client:
+    mode: saas                             # switch to 'self-managed' for on-prem
+    auth:
+      client-id: ${CAMUNDA_CLIENT_ID:your-client-id}
+      client-secret: ${CAMUNDA_CLIENT_SECRET:your-client-secret}
+    cluster-id: ${CAMUNDA_CLUSTER_ID:your-cluster-id}
+    region: ${CAMUNDA_REGION:bru-2}
+    # For local dev with Camunda 8 Run / Docker:
+    # zeebe:
+    #   grpc-address: http://localhost:26500
+    #   rest-address: http://localhost:8080
+    worker:
+      defaults:
+        max-jobs-active: 32
+        timeout: PT5M
+        poll-interval: PT1S
+
+# ─── App ──────────────────────────────────────────────────────────────────────
+app:
+  workflow:
+    process-id: data-error-review
+    notification:
+      email-enabled: false            # flip to true with mail starter
+  sla:
+    custodian-hours: 24
+    steward-hours: 48
+    owner-hours: 72
+    vendor-hours: 120
+
+server:
+  port: 8090
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+logging:
+  level:
+    io.camunda: INFO
+    com.apollo.datagovernance: DEBUG
